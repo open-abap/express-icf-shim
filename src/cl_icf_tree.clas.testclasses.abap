@@ -4,6 +4,7 @@ CLASS ltcl_test DEFINITION FOR TESTING RISK LEVEL HARMLESS DURATION SHORT FINAL.
     TYPES ty_string_tt TYPE STANDARD TABLE OF string WITH DEFAULT KEY.
     TYPES ty_services TYPE STANDARD TABLE OF icfservice WITH DEFAULT KEY.
 
+    METHODS test1 FOR TESTING RAISING cx_static_check.
     METHODS root FOR TESTING RAISING cx_static_check.
     METHODS insert_and_find FOR TESTING RAISING cx_static_check.
     METHODS nested_url FOR TESTING RAISING cx_static_check.
@@ -98,6 +99,42 @@ CLASS ltcl_test IMPLEMENTATION.
         OTHERS                    = 27 ).
     cl_abap_unit_assert=>assert_subrc( ).
     cl_abap_unit_assert=>assert_not_initial( rv_guid ).
+  ENDMETHOD.
+
+  METHOD test1.
+
+    DATA lv_guid TYPE char25.
+
+    CALL METHOD cl_icf_tree=>if_icf_tree~service_from_url
+      EXPORTING
+        hostnumber            = 1
+      IMPORTING
+        icfnodguid            = lv_guid
+      EXCEPTIONS
+        wrong_application     = 1
+        no_application        = 2
+        not_allow_application = 3
+        wrong_url             = 4
+        no_authority          = 5
+        OTHERS                = 6.
+
+    cl_abap_unit_assert=>assert_subrc( ).
+
+    cl_icf_tree=>if_icf_tree~service_from_url(
+      EXPORTING
+        hostnumber            = 1
+      IMPORTING
+        icfnodguid            = lv_guid
+      EXCEPTIONS
+        wrong_application     = 1
+        no_application        = 2
+        not_allow_application = 3
+        wrong_url             = 4
+        no_authority          = 5
+        OTHERS                = 6 ).
+
+    cl_abap_unit_assert=>assert_subrc( ).
+
   ENDMETHOD.
 
   METHOD root.

@@ -14,12 +14,6 @@ export function startServer(quiet) {
 
 // ------------------
 
-  app.get('/', function (req, res) {
-    res.send('path: /');
-  });
-
-// ------------------
-
 // a RegExp path works with both express 4 and 5
   app.all(/^\/ztestabap/, async function (req, res) {
     await cl_express_icf_shim.run({
@@ -30,9 +24,34 @@ export function startServer(quiet) {
     });
   });
 
+// ------------------
+
+// handlers from the ICF service tree, express 5 only
+
+// the lookup includes the mount path of app.use()
+  app.use("/sap", async function (req, res) {
+    await cl_express_icf_shim.run({req, res});
+  });
+
+// with next, a path not found in the ICF service tree goes to the next route
+  app.all("/zfall{*splat}", async function (req, res, next) {
+    await cl_express_icf_shim.run({req, res, next});
+  });
+
+  app.all("/zfall{*splat}", function (req, res) {
+    res.send("fallthrough");
+  });
+
+// everything else, the root lists the services
+  app.all("/{*splat}", async function (req, res) {
+    await cl_express_icf_shim.run({req, res});
+  });
+
+// ------------------
+
   const server = app.listen(PORT);
   if (quiet !== true) {
-    console.log("Listening on port http://localhost:" + PORT + "/ztestabap");
+    console.log("Listening on port http://localhost:" + PORT + "/");
   }
 
   return server;

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_SICF" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <URL>/sap/bc/zfirst/</URL>
+   <ICFSERVICE>
+    <ICF_NAME>ZFIRST</ICF_NAME>
+    <ORIG_NAME>zfirst</ORIG_NAME>
+    <ICFALTNME>ZONE</ICFALTNME>
+   </ICFSERVICE>
+   <ICFHANDLER_TABLE>
+    <ICFHANDLER>
+     <ICF_NAME>ZFIRST</ICF_NAME>
+     <ICFORDER>01</ICFORDER>
+     <ICFTYP>N</ICFTYP>
+     <ICFHANDLER>ZCL_HTTP_ECHO</ICFHANDLER>
+    </ICFHANDLER>
+    <ICFHANDLER>
+     <ICF_NAME>ZFIRST</ICF_NAME>
+     <ICFORDER>02</ICFORDER>
+     <ICFTYP>N</ICFTYP>
+     <ICFHANDLER>ZCL_HTTP_PASS</ICFHANDLER>
+    </ICFHANDLER>
+   </ICFHANDLER_TABLE>
+  </asx:values>
+ </asx:abap>
+</abapGit>

@@ -29,6 +29,7 @@
     "@abaplint/transpiler-cli": "^2.14.34"
   },
   "devDependencies": {
+    "@abaplint/database-sqlite": "^2.14.35",
     "chai": "^6.3.0",
     "cross-fetch": "^4.1.0",
     "express": "^5.3.0",

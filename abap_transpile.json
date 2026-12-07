@@ -12,6 +12,10 @@
   "options": {
     "ignoreSyntaxCheck": false,
     "addFilenames": true,
-    "addCommonJS": true
+    "addCommonJS": true,
+    "setup": {
+      "filename": "../test/setup.mjs",
+      "preFunction": "setup"
+    }
   }
 }

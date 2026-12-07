@@ -34,3 +34,9 @@ app.all(["/abap", "/abap*"], async function (req, res) {
 ```
 
 Express 5 does not accept the `*` wildcard of express 4, `"/abap{*splat}"` matches the same paths as `["/abap", "/abap*"]`.
+
+## ICF service tree
+
+`CL_ICF_TREE` keeps the ICF service tree in the database tables `ICFSERVICE` (the nodes), `ICFSERVLOC` (activation), `ICFHANDLER` (the handler classes of a node) and `ICFDOCU` (descriptions), so it needs a database connection, see `test/setup.mjs`.
+
+Every service is below the virtual host `DEFAULT_HOST`, the node with a parent GUID of zeros, which is created at first use.

@@ -138,7 +138,7 @@
     "remove_descriptions": true,
     "rfc_error_handling": true,
     "select_add_order_by": true,
-    "select_performance": true,
+    "select_performance": {"selectStar": false},
     "selection_screen_naming": true,
     "sequential_blank": true,
     "short_case": true,

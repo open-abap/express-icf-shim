@@ -15,7 +15,13 @@ CLASS cl_express_icf_list_html IMPLEMENTATION.
     DATA lv_url      TYPE string.
     DATA lv_handlers TYPE string.
 
-    rv_html = |<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>ICF services</title>\n</head>\n<body>\n|
+    rv_html = |<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>ICF services</title>\n|
+      && |<style>\n|
+      && |body \{ font-family: sans-serif; \}\n|
+      && |th \{ text-align: left; \}\n|
+      && |td:nth-child(2) \{ font-family: monospace; \}\n|
+      && |</style>\n|
+      && |</head>\n<body>\n|
       && |<h1>ICF services</h1>\n|.
     IF it_list IS INITIAL.
       rv_html = rv_html && |<p>No services with handlers</p>\n|.

@@ -13,6 +13,81 @@ describe('Integration Test', async () => {
     server.close();
   });
 
+  describe('handlers from SICF objects', () => {
+    const get = async (path) => {
+      const res = await fetch('http://localhost:3030' + path);
+      return {status: res.status, text: await res.text()};
+    };
+
+    before(async () => {
+      await abap.context.databaseConnections["DEFAULT"].execute(
+        `UPDATE icfservloc SET icfactive = '' WHERE icf_name = 'ZINACTIVE';`);
+    });
+
+    it('the service node', async () => {
+      expect(await get('/sap/bc/zgeneric')).to.deep.equal(
+        {status: 200, text: "script:/sap/bc/zgeneric info:;"});
+    });
+
+    it('the rest of the path is path info', async () => {
+      expect(await get('/sap/bc/zgeneric/more/stuff?x=1')).to.deep.equal(
+        {status: 200, text: "script:/sap/bc/zgeneric info:/more/stuff;"});
+      expect((await get('/sap/bc/zgeneric/')).text).to.equal("script:/sap/bc/zgeneric info:/;");
+    });
+
+    it('case insensitive, the script name in the case of the request', async () => {
+      expect((await get('/SAP/bc/zGeneric/X')).text).to.equal("script:/SAP/bc/zGeneric info:/X;");
+    });
+
+    it('a node without handlers uses the handlers of its parent', async () => {
+      expect((await get('/sap/bc/zgeneric/zchild/abc')).text).to.equal(
+        "script:/sap/bc/zgeneric info:/zchild/abc;");
+    });
+
+    it('alternative name', async () => {
+      expect((await get('/sap/bc/zone/x')).text).to.equal("script:/sap/bc/zone info:/x;");
+    });
+
+    it('the next handler runs when flow_rc says so', async () => {
+      expect((await get('/sap/bc/zmulti')).text).to.equal("pass;script:/sap/bc/zmulti info:;");
+    });
+
+    it('the next handler does not run by default', async () => {
+      expect((await get('/sap/bc/zfirst')).text).to.equal("script:/sap/bc/zfirst info:;");
+    });
+
+    it('not found, a node without handlers above it', async () => {
+      expect((await get('/sap/bc/znothing')).status).to.equal(404);
+      expect((await get('/sap')).status).to.equal(404);
+    });
+
+    it('inactive service', async () => {
+      expect((await get('/sap/bc/zinactive')).status).to.equal(403);
+    });
+
+    it('with next, found', async () => {
+      expect((await get('/zfall/zhit/x')).text).to.equal("script:/zfall/zhit info:/x;");
+    });
+
+    it('with next, not found goes to the next route', async () => {
+      expect(await get('/zfall/other')).to.deep.equal({status: 200, text: "fallthrough"});
+    });
+
+    it('the root lists the services with handlers', async () => {
+      const res = await fetch('http://localhost:3030/');
+      expect(res.status).to.equal(200);
+      expect(res.headers.get("content-type")).to.include("text/html");
+      const rows = (await res.text()).split("\n").filter(l => l.startsWith("<tr><td>"));
+      expect(rows).to.deep.equal([
+        `<tr><td><a href="/sap/bc/zfirst/">/sap/bc/zfirst/</a></td><td>ZCL_HTTP_ECHO, ZCL_HTTP_PASS</td><td></td></tr>`,
+        `<tr><td><a href="/sap/bc/zgeneric/">/sap/bc/zgeneric/</a></td><td>ZCL_HTTP_ECHO</td><td>echo &amp; &lt;test&gt;</td></tr>`,
+        `<tr><td>/sap/bc/zinactive/ (inactive)</td><td>ZCL_HTTP_ECHO</td><td></td></tr>`,
+        `<tr><td><a href="/sap/bc/zmulti/">/sap/bc/zmulti/</a></td><td>ZCL_HTTP_PASS, ZCL_HTTP_ECHO</td><td></td></tr>`,
+        `<tr><td><a href="/zfall/zhit/">/zfall/zhit/</a></td><td>ZCL_HTTP_ECHO</td><td></td></tr>`,
+      ]);
+    });
+  });
+
   it('root unknown', async () => {
     const res = await fetch('http://localhost:3030/ztestabap/');
     expect(res.status).to.equal(200);

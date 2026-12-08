@@ -40,3 +40,26 @@ Express 5 does not accept the `*` wildcard of express 4, `"/abap{*splat}"` match
 `CL_ICF_TREE` keeps the ICF service tree in the database tables `ICFSERVICE` (the nodes), `ICFSERVLOC` (activation), `ICFHANDLER` (the handler classes of a node) and `ICFDOCU` (descriptions), so it needs a database connection, see `test/setup.mjs`.
 
 Every service is below the virtual host `DEFAULT_HOST`, the node with a parent GUID of zeros, which is created at first use.
+
+## Handlers from SICF objects
+
+Requires express 5, and `@abaplint/transpiler-cli` 2.15.0 or later, which inserts the SICF objects it transpiles into the tables of the ICF service tree.
+
+Leave out `class`, and the shim finds the handler classes in the ICF service tree from the path of the request:
+
+```js
+app.all("/{*splat}", async function (req, res, next) {
+  await cl_express_icf_shim.run({req, res, next});
+});
+```
+
+The root, `/`, answers with an HTML page that lists the services that have handlers, with their handler classes and descriptions, and links to open them. An inactive service is listed without a link.
+
+- The service is found as in SAP: by the segments of the path, case insensitive, and by alternative names.
+- A node without handlers uses the handlers of the nearest node above it that has handlers.
+- The handlers are called in `ICFORDER`. The next handler is only called when the previous one sets `if_http_extension~flow_rc` to `co_flow_ok_others_opt` or `co_flow_ok_others_mand`.
+- `~script_name` is the path to the node with the handlers, and `~path_info` is the rest of the path. A `base` that is passed is used instead.
+- When no service with a handler is found, the response is 404, or `next()` is called if `next` is passed, so other express routes can answer. An inactive service gives 403.
+- The SICF objects and the ICF tables in `src/ddic` must be in the files that are transpiled, and a database connection is needed, see `test/setup.mjs`.
+
+When `class` is passed, the shim works as before and does not read the ICF service tree.

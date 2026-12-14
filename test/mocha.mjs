@@ -13,6 +13,72 @@ describe('Integration Test', async () => {
     server.close();
   });
 
+  describe('stateful sessions', () => {
+    const get = async (path, cookie) => {
+      const res = await fetch('http://localhost:3030/zsession' + path, cookie ? {headers: {cookie}} : {});
+      return {text: await res.text(), setCookie: res.headers.get("set-cookie")};
+    };
+    const start = async () => {
+      const res = await get('/start');
+      expect(res.text).to.equal("1");
+      expect(res.setCookie).to.match(/^sap-contextid=[0-9A-F]{32}; Path=\/zsession; HttpOnly$/);
+      return res.setCookie.split(";")[0];
+    };
+
+    it('without a session, every request gets a new instance', async () => {
+      expect((await get('/x')).text).to.equal("1");
+      const res = await get('/x');
+      expect(res.text).to.equal("1");
+      expect(res.setCookie).to.equal(null);
+    });
+
+    it('set_session_stateful keeps the instance for the requests with the cookie', async () => {
+      const cookie = await start();
+      expect(await get('/x', cookie)).to.deep.equal({text: "2", setCookie: null});
+      expect((await get('/x', "other=1; " + cookie)).text).to.equal("3");
+      expect((await get('/x')).text).to.equal("1");
+    });
+
+    it('two sessions do not share the instance', async () => {
+      const first = await start();
+      const second = await start();
+      expect(first).to.not.equal(second);
+      expect((await get('/x', first)).text).to.equal("2");
+      expect((await get('/x', second)).text).to.equal("2");
+      expect((await get('/x', first)).text).to.equal("3");
+    });
+
+    it('set_session_stateful( co_disabled ) ends the session', async () => {
+      const cookie = await start();
+      const res = await get('/end', cookie);
+      expect(res.text).to.equal("2");
+      expect(res.setCookie).to.equal("sap-contextid=; Path=/zsession; Max-Age=0; HttpOnly");
+      expect((await get('/x', cookie)).text).to.equal("1");
+    });
+
+    it('an unknown session id is a request without a session', async () => {
+      expect(await get('/x', "sap-contextid=00000000000000000000000000000000")).to.deep.equal(
+        {text: "1", setCookie: null});
+    });
+
+    it('the cookie sent to another service is ignored there', async () => {
+      const cookie = await start();
+      const res = await fetch('http://localhost:3030/ztestabap/test8', {headers: {cookie}});
+      expect(await res.text()).to.equal("hello");
+      expect((await get('/x', cookie)).text).to.equal("2");
+    });
+
+    it('the path of set_session_stateful is the path of the cookie', async () => {
+      expect((await get('/path')).setCookie).to.match(/; Path=\/zsession\/path; HttpOnly$/);
+    });
+
+    it('the requests of one session run one after the other', async () => {
+      const cookie = await start();
+      const texts = (await Promise.all([get('/slow', cookie), get('/x', cookie)])).map(r => r.text);
+      expect(texts).to.deep.equal(["2", "3"]);
+    });
+  });
+
   describe('handlers from SICF objects', () => {
     const get = async (path) => {
       const res = await fetch('http://localhost:3030' + path);

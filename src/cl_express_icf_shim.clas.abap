@@ -6,6 +6,43 @@ CLASS cl_express_icf_shim DEFINITION PUBLIC.
         req  TYPE any
         base TYPE string OPTIONAL.
   PRIVATE SECTION.
+    TYPES ty_handler_refs TYPE STANDARD TABLE OF REF TO if_http_extension WITH DEFAULT KEY.
+    TYPES: BEGIN OF ty_session,
+             id        TYPE string,
+             classes   TYPE cl_express_icf_services=>ty_handlers,
+             handlers  TYPE ty_handler_refs,
+             last_used TYPE int8,
+           END OF ty_session.
+    TYPES ty_sessions TYPE STANDARD TABLE OF ty_session WITH DEFAULT KEY.
+
+* name of the cookie that carries the session id, as in the ICF
+    CONSTANTS gc_session_cookie TYPE string VALUE 'sap-contextid'.
+* a session nobody used for this many milliseconds is dropped
+    CONSTANTS gc_session_timeout TYPE int8 VALUE 1800000.
+
+* the stateful sessions: the handler instances of a session are kept, so the
+* next request of the session finds the state of the one before
+    CLASS-DATA gt_sessions TYPE ty_sessions.
+
+    CLASS-METHODS run_handlers
+      IMPORTING
+        ii_server   TYPE REF TO if_http_server
+        it_handlers TYPE cl_express_icf_services=>ty_handlers
+        iv_path     TYPE string
+        res         TYPE any ##NEEDED.
+    CLASS-METHODS run_in_session
+      IMPORTING
+        ii_server   TYPE REF TO if_http_server
+        it_handlers TYPE cl_express_icf_services=>ty_handlers
+        iv_id       TYPE string
+        iv_path     TYPE string
+        res         TYPE any ##NEEDED.
+    CLASS-METHODS session_id_from_cookie
+      IMPORTING
+        ii_server    TYPE REF TO if_http_server
+      RETURNING
+        VALUE(rv_id) TYPE string.
+    CLASS-METHODS drop_expired_sessions.
     CLASS-METHODS list_services
       IMPORTING
         res TYPE any.
@@ -15,7 +52,9 @@ CLASS cl_express_icf_shim DEFINITION PUBLIC.
     CLASS-METHODS call_handlers
       IMPORTING
         ii_server   TYPE REF TO if_http_server
-        it_handlers TYPE cl_express_icf_services=>ty_handlers.
+        it_handlers TYPE cl_express_icf_services=>ty_handlers
+      CHANGING
+        ct_refs     TYPE ty_handler_refs.
     CLASS-METHODS error_response
       IMPORTING
         ii_server TYPE REF TO if_http_server
@@ -113,13 +152,144 @@ CLASS cl_express_icf_shim IMPLEMENTATION.
       name  = '~path_info_expanded'
       value = ls_service-path_info ).
 
-    call_handlers(
+    run_handlers(
       ii_server   = li_server
-      it_handlers = ls_service-handlers ).
+      it_handlers = ls_service-handlers
+      iv_path     = ls_service-script_name
+      res         = res ).
 
     response(
       ii_server = li_server
       res       = res ).
+  ENDMETHOD.
+
+  METHOD run_handlers.
+* a request with the cookie of a known session gets the handler instances of
+* that session; the requests of one session run one after the other
+    DATA lv_id TYPE string.
+
+    drop_expired_sessions( ).
+
+    lv_id = session_id_from_cookie( ii_server ).
+    READ TABLE gt_sessions WITH KEY id = lv_id TRANSPORTING NO FIELDS.
+    IF sy-subrc <> 0.
+      run_in_session(
+        ii_server   = ii_server
+        it_handlers = it_handlers
+        iv_id       = ''
+        iv_path     = iv_path
+        res         = res ).
+      RETURN.
+    ENDIF.
+
+* each request of a session waits for the one before, also when that one failed
+    WRITE '@KERNEL const locks = cl_express_icf_shim.SESSION_LOCKS ??= new Map();'.
+    WRITE '@KERNEL const before = locks.get(lv_id.get()) ?? Promise.resolve();'.
+    WRITE '@KERNEL let release;'.
+    WRITE '@KERNEL const queued = before.then(() => new Promise(r => { release = r; }));'.
+    WRITE '@KERNEL locks.set(lv_id.get(), queued);'.
+    WRITE '@KERNEL await before;'.
+    WRITE '@KERNEL try {'.
+    WRITE '@KERNEL   await cl_express_icf_shim.run_in_session('.
+    WRITE '@KERNEL     {ii_server, it_handlers, iv_id: lv_id, iv_path, res: INPUT.res});'.
+    WRITE '@KERNEL } finally {'.
+    WRITE '@KERNEL   release();'.
+    WRITE '@KERNEL   if (locks.get(lv_id.get()) === queued) locks.delete(lv_id.get());'.
+    WRITE '@KERNEL }'.
+  ENDMETHOD.
+
+  METHOD run_in_session.
+* iv_id is the session of the cookie, initial without one
+    DATA lv_id     TYPE string.
+    DATA lv_now    TYPE int8.
+    DATA lv_cookie TYPE string.
+    DATA lv_path   TYPE string.
+    DATA lt_refs   TYPE ty_handler_refs.
+    DATA lo_server TYPE REF TO lcl_server.
+    DATA ls_wish   TYPE lcl_server=>ty_session_request.
+    DATA ls_new    TYPE ty_session.
+    FIELD-SYMBOLS <ls_session> TYPE ty_session.
+
+* the session can have been ended by the request this one waited for, and it
+* belongs to the handlers that started it, a cookie sent to another service is ignored
+    READ TABLE gt_sessions WITH KEY id = iv_id ASSIGNING <ls_session>.
+    IF iv_id IS NOT INITIAL AND sy-subrc = 0 AND <ls_session>-classes = it_handlers.
+      lv_id = iv_id.
+      lt_refs = <ls_session>-handlers.
+    ENDIF.
+
+    call_handlers(
+      EXPORTING
+        ii_server   = ii_server
+        it_handlers = it_handlers
+      CHANGING
+        ct_refs     = lt_refs ).
+
+    lo_server ?= ii_server.
+    ls_wish = lo_server->get_session_request( ).
+    lv_path = ls_wish-path.
+    IF lv_path IS INITIAL.
+      lv_path = iv_path.
+    ENDIF.
+    IF lv_path IS INITIAL.
+      lv_path = '/'.
+    ENDIF.
+    WRITE '@KERNEL lv_now.set(Date.now());'.
+
+    IF lv_id IS INITIAL AND ls_wish-called = abap_true AND ls_wish-stateful = if_http_server=>co_enabled.
+      TRY.
+          ls_new-id = cl_system_uuid=>create_uuid_c32_static( ).
+        CATCH cx_uuid_error.
+* without an id there is no session, the request is answered stateless
+          CLEAR ls_new-id.
+      ENDTRY.
+      IF ls_new-id IS NOT INITIAL.
+        ls_new-classes = it_handlers.
+        ls_new-handlers = lt_refs.
+        ls_new-last_used = lv_now.
+        APPEND ls_new TO gt_sessions.
+        lv_cookie = |{ gc_session_cookie }={ ls_new-id }; Path={ lv_path }; HttpOnly|.
+        WRITE '@KERNEL INPUT.res.append("set-cookie", lv_cookie.get());'.
+      ENDIF.
+    ELSEIF lv_id IS NOT INITIAL AND ls_wish-called = abap_true AND ls_wish-stateful = if_http_server=>co_disabled.
+      DELETE gt_sessions WHERE id = lv_id.
+      lv_cookie = |{ gc_session_cookie }=; Path={ lv_path }; Max-Age=0; HttpOnly|.
+      WRITE '@KERNEL INPUT.res.append("set-cookie", lv_cookie.get());'.
+    ELSEIF lv_id IS NOT INITIAL.
+      READ TABLE gt_sessions WITH KEY id = lv_id ASSIGNING <ls_session>.
+      IF sy-subrc = 0.
+        <ls_session>-handlers = lt_refs.
+        <ls_session>-last_used = lv_now.
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD session_id_from_cookie.
+    DATA lv_header TYPE string.
+    DATA lt_parts  TYPE STANDARD TABLE OF string WITH DEFAULT KEY.
+    DATA lv_part   TYPE string.
+    DATA lv_name   TYPE string.
+    DATA lv_value  TYPE string.
+
+    lv_header = ii_server->request->get_header_field( 'cookie' ).
+    SPLIT lv_header AT ';' INTO TABLE lt_parts.
+    LOOP AT lt_parts INTO lv_part.
+      SPLIT lv_part AT '=' INTO lv_name lv_value.
+      CONDENSE lv_name.
+      IF lv_name = gc_session_cookie.
+        rv_id = condense( lv_value ).
+        RETURN.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD drop_expired_sessions.
+    DATA lv_now TYPE int8.
+    DATA lv_limit TYPE int8.
+
+    WRITE '@KERNEL lv_now.set(Date.now());'.
+    lv_limit = lv_now - gc_session_timeout.
+    DELETE gt_sessions WHERE last_used < lv_limit.
   ENDMETHOD.
 
   METHOD list_services.
@@ -149,10 +319,18 @@ CLASS cl_express_icf_shim IMPLEMENTATION.
   METHOD call_handlers.
 * the next handler is only called when the one before says so in flow_rc
     DATA lv_classname TYPE string.
+    DATA lv_index     TYPE i.
     DATA li_handler   TYPE REF TO if_http_extension.
 
     LOOP AT it_handlers INTO lv_classname.
-      CREATE OBJECT li_handler TYPE (lv_classname).
+      lv_index = sy-tabix.
+* a stateful session brings the instances of its earlier requests along
+      CLEAR li_handler.
+      READ TABLE ct_refs INDEX lv_index INTO li_handler.
+      IF sy-subrc <> 0 OR li_handler IS INITIAL.
+        CREATE OBJECT li_handler TYPE (lv_classname).
+        INSERT li_handler INTO ct_refs INDEX lv_index.
+      ENDIF.
       li_handler->handle_request( ii_server ).
       IF li_handler->flow_rc <> if_http_extension=>co_flow_ok_others_opt
           AND li_handler->flow_rc <> if_http_extension=>co_flow_ok_others_mand.

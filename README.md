@@ -63,3 +63,11 @@ The root, `/`, answers with an HTML page that lists the services that have handl
 - The SICF objects and the ICF tables in `src/ddic` must be in the files that are transpiled, and a database connection is needed, see `test/setup.mjs`.
 
 When `class` is passed, the shim works as before and does not read the ICF service tree.
+
+## Stateful sessions
+
+A handler that calls `server->set_session_stateful( stateful = if_http_server=>co_enabled )` gets a session: the shim answers with the cookie `sap-contextid`, and the following requests that send it are handled by the same handler instances, so their attributes keep the state of the requests before. `set_session_stateful( stateful = if_http_server=>co_disabled )` ends the session after the request.
+
+- The cookie path is the `path` given to `set_session_stateful( )`, else the script name of the service, else `/`.
+- The requests of one session run one after the other, a request waits until the one before it in the same session has finished.
+- The sessions are kept in the memory of the Node.js process; a session that was not used for 30 minutes is dropped.

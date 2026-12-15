@@ -24,6 +24,15 @@ export function startServer(quiet) {
     });
   });
 
+  app.all(/^\/zsession/, async function (req, res) {
+    await cl_express_icf_shim.run({
+      req,
+      res,
+      class: "ZCL_HTTP_SESSION",
+      base: new abap.types.String().set("/zsession")
+    });
+  });
+
 // ------------------
 
 // handlers from the ICF service tree

@@ -5,6 +5,7 @@ CLASS cl_express_icf_shim DEFINITION PUBLIC.
         res  TYPE any
         req  TYPE any
         base TYPE string OPTIONAL.
+
   PRIVATE SECTION.
     TYPES ty_handler_refs TYPE STANDARD TABLE OF REF TO if_http_extension WITH DEFAULT KEY.
     TYPES: BEGIN OF ty_session,

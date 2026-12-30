@@ -39,8 +39,7 @@ CLASS lcl_server IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD if_http_server~set_compression.
-* todo
-    RETURN.
+    if_http_server~response->set_compression( options ).
   ENDMETHOD.
 
   METHOD if_http_server~send_page.

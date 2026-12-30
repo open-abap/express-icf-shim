@@ -11,6 +11,8 @@ CLASS zcl_http_handler DEFINITION PUBLIC.
     METHODS test7 IMPORTING server TYPE REF TO if_http_server.
     METHODS test8 IMPORTING server TYPE REF TO if_http_server.
     METHODS test9 IMPORTING server TYPE REF TO if_http_server.
+    METHODS test10 IMPORTING server TYPE REF TO if_http_server.
+    METHODS test11 IMPORTING server TYPE REF TO if_http_server.
 ENDCLASS.
 
 CLASS zcl_http_handler IMPLEMENTATION.
@@ -37,6 +39,10 @@ CLASS zcl_http_handler IMPLEMENTATION.
         test8( server ).
       WHEN '/ztestabap/test9'.
         test9( server ).
+      WHEN '/ztestabap/test10'.
+        test10( server ).
+      WHEN '/ztestabap/test11'.
+        test11( server ).
       WHEN OTHERS.
         server->response->set_content_type( 'text/plain' ).
         server->response->set_cdata( 'unknown path' ).
@@ -164,6 +170,76 @@ CLASS zcl_http_handler IMPLEMENTATION.
       name  = 'content-type'
       value = 'text/plain' ).
     server->response->set_cdata( lv_text ).
+    server->response->set_status(
+      code   = 200
+      reason = 'Success' ).
+  ENDMETHOD.
+
+  METHOD test10.
+* the method, and all the header fields the handler can see
+    DATA lt_fields TYPE tihttpnvp.
+    DATA ls_field  LIKE LINE OF lt_fields.
+    DATA lv_text   TYPE string.
+
+    lv_text = |get_method={ server->request->get_method( ) }\n|.
+    server->request->get_header_fields( CHANGING fields = lt_fields ).
+    LOOP AT lt_fields INTO ls_field.
+      lv_text = |{ lv_text }{ ls_field-name }={ ls_field-value }\n|.
+    ENDLOOP.
+
+    server->response->set_content_type( 'text/plain' ).
+    server->response->set_cdata( lv_text ).
+    server->response->set_status(
+      code   = 200
+      reason = 'Success' ).
+  ENDMETHOD.
+
+  METHOD test11.
+* the query string says how the response is made
+    DATA lv_type  TYPE string.
+    DATA lv_value TYPE string.
+    DATA lv_body  TYPE string.
+
+    lv_type = server->request->get_form_field( 'type' ).
+    IF lv_type IS INITIAL.
+      lv_type = 'text/javascript; charset=utf-8'.
+    ENDIF.
+    server->response->set_content_type( lv_type ).
+
+    CASE server->request->get_form_field( 'call' ).
+      WHEN 'none'.
+        server->response->set_compression( options = 0 ).
+      WHEN 'all'.
+        server->response->set_compression( options = 1 ).
+      WHEN 'server'.
+        server->set_compression( ).
+      WHEN 'default'.
+        server->response->set_compression( ).
+    ENDCASE.
+
+    lv_value = server->request->get_form_field( 'vary' ).
+    IF lv_value IS NOT INITIAL.
+      server->response->set_header_field(
+        name  = 'Vary'
+        value = lv_value ).
+    ENDIF.
+    lv_value = server->request->get_form_field( 'encoding' ).
+    IF lv_value IS NOT INITIAL.
+      server->response->set_header_field(
+        name  = 'Content-Encoding'
+        value = lv_value ).
+    ENDIF.
+    server->response->set_header_field(
+      name  = 'ETag'
+      value = '"abc"' ).
+
+    lv_body = 'x'.
+    IF server->request->get_form_field( 'small' ) IS INITIAL.
+      lv_body = repeat(
+        val = 'hello world '
+        occ = 500 ).
+    ENDIF.
+    server->response->set_cdata( lv_body ).
     server->response->set_status(
       code   = 200
       reason = 'Success' ).

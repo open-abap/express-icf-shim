@@ -1,6 +1,9 @@
+import http from 'node:http';
+import zlib from 'node:zlib';
 import fetch from 'cross-fetch';
 import {expect} from 'chai';
 import {startServer} from './start.mjs';
+import {cl_express_icf_shim} from "../output/project/cl_express_icf_shim.clas.mjs";
 
 describe('Integration Test', async () => {
   let server;
@@ -151,6 +154,160 @@ describe('Integration Test', async () => {
         `<tr><td><a href="/sap/bc/zmulti/">/sap/bc/zmulti/</a></td><td>ZCL_HTTP_PASS, ZCL_HTTP_ECHO</td><td></td></tr>`,
         `<tr><td><a href="/zfall/zhit/">/zfall/zhit/</a></td><td>ZCL_HTTP_ECHO</td><td></td></tr>`,
       ]);
+    });
+  });
+
+  describe('request header fields', () => {
+    const parse = (text) => Object.fromEntries(text.trimEnd().split("\n").map(line => {
+      const index = line.indexOf("=");
+      return [line.substring(0, index), line.substring(index + 1)];
+    }));
+    const get = async (headers) => {
+      const res = await fetch('http://localhost:3030/ztestabap/test10', {headers});
+      expect(res.status).to.equal(200);
+      return parse(await res.text());
+    };
+    const loopback = /^(::1|(::ffff:)?127\.0\.0\.1)$/;
+
+    it('a client cannot change the method', async () => {
+      const fields = await get({'~request_method': 'POST'});
+      expect(fields["get_method"]).to.equal("GET");
+      expect(fields["~request_method"]).to.equal("GET");
+    });
+
+    it('unknown pseudo header fields of a client are skipped', async () => {
+      const fields = await get({'~foo': 'bar', '~Foo2': 'bar'});
+      expect(fields).to.not.have.any.keys("~foo", "~foo2");
+    });
+
+    it('~remote_addr is the address of the peer', async () => {
+      expect((await get({}))["~remote_addr"]).to.match(loopback);
+    });
+
+    it('a client cannot change ~remote_addr', async () => {
+      const fields = await get({'~remote_addr': '192.0.2.1', 'x-forwarded-for': '192.0.2.2'});
+      expect(fields["~remote_addr"]).to.match(loopback);
+      expect(fields["x-forwarded-for"]).to.equal("192.0.2.2");
+    });
+
+    it('normal header fields are unchanged', async () => {
+      const fields = await get({'X-Custom': 'Some ~Value=1', 'x~y': 'tilde inside'});
+      expect(fields["x-custom"]).to.equal("Some ~Value=1");
+      expect(fields["x~y"]).to.equal("tilde inside");
+    });
+
+    it('a request object without a socket', async () => {
+      const path = "/ztestabap/test10";
+      const req = {body: undefined, headers: {"x-custom": "1", "~remote_addr": "192.0.2.1"}, method: "GET", path, url: path};
+      const sent = {};
+      const res = {
+        append: () => res,
+        status: (code) => { sent.status = code; return res; },
+        send: (body) => { sent.body = body.toString("utf8"); return res; },
+      };
+      await cl_express_icf_shim.run({req, res, class: "ZCL_HTTP_HANDLER"});
+      expect(sent.status).to.equal(200);
+      const fields = parse(sent.body);
+      expect(fields["~remote_addr"]).to.equal("");
+      expect(fields["x-custom"]).to.equal("1");
+      expect(fields["get_method"]).to.equal("GET");
+    });
+  });
+
+  describe('set_compression', () => {
+    const plain = "hello world ".repeat(500);
+// http.request, as fetch decompresses the body
+    const get = (query, headers = {"accept-encoding": "gzip, deflate, br"}, method = "GET") => new Promise((resolve, reject) => {
+      http.request({port: 3030, path: "/ztestabap/test11?" + query, headers, method}, (res) => {
+        const chunks = [];
+        res.on("data", c => chunks.push(c));
+        res.on("end", () => resolve({status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks)}));
+      }).on("error", reject).end();
+    });
+    const expectGzip = (res) => {
+      expect(res.headers["content-encoding"]).to.equal("gzip");
+      expect(res.headers["vary"]).to.equal("Accept-Encoding");
+      expect(res.headers["content-length"]).to.equal(String(res.body.length));
+      expect(res.body.length).to.be.below(plain.length);
+      expect(zlib.gunzipSync(res.body).toString()).to.equal(plain);
+    };
+    const expectPlain = (res, vary) => {
+      expect(res.headers["content-encoding"]).to.equal(undefined);
+      expect(res.headers["vary"]).to.equal(vary);
+      expect(res.headers["etag"]).to.equal('"abc"');
+      expect(res.body.toString()).to.equal(plain);
+    };
+
+    it('gzip, with a weak etag', async () => {
+      const res = await get("call=default");
+      expectGzip(res);
+      expect(res.headers["etag"]).to.equal('W/"abc"');
+      expect(res.headers["content-type"]).to.equal("text/javascript; charset=utf-8");
+    });
+
+    it('set_compression of the server', async () => {
+      expectGzip(await get("call=server"));
+    });
+
+    it('not called, or called with none', async () => {
+      expectPlain(await get(""), undefined);
+      expectPlain(await get("call=none"), undefined);
+    });
+
+    it('the client does not accept gzip', async () => {
+      for (const headers of [{}, {"accept-encoding": "br"}, {"accept-encoding": "gzip;q=0, *"}, {"accept-encoding": "identity, gzip;q=0.5"}]) {
+        expectPlain(await get("call=default", headers), "Accept-Encoding");
+      }
+    });
+
+    it('by mime type, or in all cases', async () => {
+      expectPlain(await get("call=default&type=image/png"), undefined);
+      expectGzip(await get("call=all&type=image/png"));
+      expectGzip(await get("call=default&type=image/svg%2Bxml"));
+      expectGzip(await get("call=default&type=application/json"));
+    });
+
+    it('a body that does not get smaller is sent as it is', async () => {
+      const res = await get("call=default&small=X");
+      expect(res.headers["content-encoding"]).to.equal(undefined);
+      expect(res.headers["vary"]).to.equal("Accept-Encoding");
+      expect(res.body.toString()).to.equal("x");
+    });
+
+    it('a body the handler encoded is not encoded again', async () => {
+      const res = await get("call=default&encoding=br");
+      expect(res.headers["content-encoding"]).to.equal("br");
+      expect(res.body.toString()).to.equal(plain);
+    });
+
+    it('vary of the handler is kept', async () => {
+      expect((await get("call=default&vary=Cookie")).headers["vary"]).to.equal("Cookie, Accept-Encoding");
+      expect((await get("call=default&vary=accept-encoding")).headers["vary"]).to.equal("accept-encoding");
+      expect((await get("call=default&vary=*")).headers["vary"]).to.equal("*");
+    });
+
+    it('the weak etag gives 304', async () => {
+      const res = await get("call=default", {"accept-encoding": "gzip", "if-none-match": 'W/"abc"'});
+      expect(res.status).to.equal(304);
+      expect(res.body.length).to.equal(0);
+    });
+
+    it('HEAD has the headers of GET', async () => {
+      const head = await get("call=default", undefined, "HEAD");
+      const full = await get("call=default");
+      expect(head.body.length).to.equal(0);
+      for (const name of ["content-encoding", "content-length", "vary", "etag"]) {
+        expect(head.headers[name]).to.equal(full.headers[name]);
+      }
+    });
+
+    it('a request object without acceptsEncodings', async () => {
+      const path = "/ztestabap/test11";
+      const req = {headers: {"accept-encoding": "gzip"}, method: "GET", path, url: path + "?call=default"};
+      let sent;
+      const res = {append: () => res, status: () => res, send: (body) => { sent = body.toString(); return res; }};
+      await cl_express_icf_shim.run({req, res, class: "ZCL_HTTP_HANDLER"});
+      expect(sent).to.equal(plain);
     });
   });
 

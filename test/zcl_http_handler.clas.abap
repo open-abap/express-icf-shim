@@ -11,6 +11,7 @@ CLASS zcl_http_handler DEFINITION PUBLIC.
     METHODS test7 IMPORTING server TYPE REF TO if_http_server.
     METHODS test8 IMPORTING server TYPE REF TO if_http_server.
     METHODS test9 IMPORTING server TYPE REF TO if_http_server.
+    METHODS test10 IMPORTING server TYPE REF TO if_http_server.
 ENDCLASS.
 
 CLASS zcl_http_handler IMPLEMENTATION.
@@ -37,6 +38,8 @@ CLASS zcl_http_handler IMPLEMENTATION.
         test8( server ).
       WHEN '/ztestabap/test9'.
         test9( server ).
+      WHEN '/ztestabap/test10'.
+        test10( server ).
       WHEN OTHERS.
         server->response->set_content_type( 'text/plain' ).
         server->response->set_cdata( 'unknown path' ).
@@ -163,6 +166,25 @@ CLASS zcl_http_handler IMPLEMENTATION.
     server->response->set_header_field(
       name  = 'content-type'
       value = 'text/plain' ).
+    server->response->set_cdata( lv_text ).
+    server->response->set_status(
+      code   = 200
+      reason = 'Success' ).
+  ENDMETHOD.
+
+  METHOD test10.
+* the method, and all the header fields the handler can see
+    DATA lt_fields TYPE tihttpnvp.
+    DATA ls_field  LIKE LINE OF lt_fields.
+    DATA lv_text   TYPE string.
+
+    lv_text = |get_method={ server->request->get_method( ) }\n|.
+    server->request->get_header_fields( CHANGING fields = lt_fields ).
+    LOOP AT lt_fields INTO ls_field.
+      lv_text = |{ lv_text }{ ls_field-name }={ ls_field-value }\n|.
+    ENDLOOP.
+
+    server->response->set_content_type( 'text/plain' ).
     server->response->set_cdata( lv_text ).
     server->response->set_status(
       code   = 200

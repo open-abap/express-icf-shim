@@ -1,6 +1,7 @@
 import fetch from 'cross-fetch';
 import {expect} from 'chai';
 import {startServer} from './start.mjs';
+import {cl_express_icf_shim} from "../output/project/cl_express_icf_shim.clas.mjs";
 
 describe('Integration Test', async () => {
   let server;
@@ -151,6 +152,63 @@ describe('Integration Test', async () => {
         `<tr><td><a href="/sap/bc/zmulti/">/sap/bc/zmulti/</a></td><td>ZCL_HTTP_PASS, ZCL_HTTP_ECHO</td><td></td></tr>`,
         `<tr><td><a href="/zfall/zhit/">/zfall/zhit/</a></td><td>ZCL_HTTP_ECHO</td><td></td></tr>`,
       ]);
+    });
+  });
+
+  describe('request header fields', () => {
+    const parse = (text) => Object.fromEntries(text.trimEnd().split("\n").map(line => {
+      const index = line.indexOf("=");
+      return [line.substring(0, index), line.substring(index + 1)];
+    }));
+    const get = async (headers) => {
+      const res = await fetch('http://localhost:3030/ztestabap/test10', {headers});
+      expect(res.status).to.equal(200);
+      return parse(await res.text());
+    };
+    const loopback = /^(::1|(::ffff:)?127\.0\.0\.1)$/;
+
+    it('a client cannot change the method', async () => {
+      const fields = await get({'~request_method': 'POST'});
+      expect(fields["get_method"]).to.equal("GET");
+      expect(fields["~request_method"]).to.equal("GET");
+    });
+
+    it('unknown pseudo header fields of a client are skipped', async () => {
+      const fields = await get({'~foo': 'bar', '~Foo2': 'bar'});
+      expect(fields).to.not.have.any.keys("~foo", "~foo2");
+    });
+
+    it('~remote_addr is the address of the peer', async () => {
+      expect((await get({}))["~remote_addr"]).to.match(loopback);
+    });
+
+    it('a client cannot change ~remote_addr', async () => {
+      const fields = await get({'~remote_addr': '192.0.2.1', 'x-forwarded-for': '192.0.2.2'});
+      expect(fields["~remote_addr"]).to.match(loopback);
+      expect(fields["x-forwarded-for"]).to.equal("192.0.2.2");
+    });
+
+    it('normal header fields are unchanged', async () => {
+      const fields = await get({'X-Custom': 'Some ~Value=1', 'x~y': 'tilde inside'});
+      expect(fields["x-custom"]).to.equal("Some ~Value=1");
+      expect(fields["x~y"]).to.equal("tilde inside");
+    });
+
+    it('a request object without a socket', async () => {
+      const path = "/ztestabap/test10";
+      const req = {body: undefined, headers: {"x-custom": "1", "~remote_addr": "192.0.2.1"}, method: "GET", path, url: path};
+      const sent = {};
+      const res = {
+        append: () => res,
+        status: (code) => { sent.status = code; return res; },
+        send: (body) => { sent.body = body.toString("utf8"); return res; },
+      };
+      await cl_express_icf_shim.run({req, res, class: "ZCL_HTTP_HANDLER"});
+      expect(sent.status).to.equal(200);
+      const fields = parse(sent.body);
+      expect(fields["~remote_addr"]).to.equal("");
+      expect(fields["x-custom"]).to.equal("1");
+      expect(fields["get_method"]).to.equal("GET");
     });
   });
 

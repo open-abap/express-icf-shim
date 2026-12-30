@@ -35,6 +35,13 @@ app.all(["/abap", "/abap*"], async function (req, res) {
 
 Express 5 does not accept the `*` wildcard of express 4, `"/abap{*splat}"` matches the same paths as `["/abap", "/abap*"]`.
 
+## Request header fields
+
+The headers of the request are passed to the handler, together with the pseudo header fields of the ICF that the shim sets, for example `~request_method`, `~request_uri`, `~path`, `~query_string` and `~remote_addr`.
+
+- Names starting with `~` are reserved for the ICF: headers in `req.headers` with such a name are skipped, so neither a client nor express middleware can set them.
+- `~remote_addr` is the address of the peer, `req.socket.remoteAddress`, and empty when `req` has no `socket`. Behind a reverse proxy it is the address of the proxy, `X-Forwarded-For` is not used.
+
 ## ICF service tree
 
 `CL_ICF_TREE` keeps the ICF service tree in the database tables `ICFSERVICE` (the nodes), `ICFSERVLOC` (activation), `ICFHANDLER` (the handler classes of a node) and `ICFDOCU` (descriptions), so it needs a database connection, see `test/setup.mjs`.

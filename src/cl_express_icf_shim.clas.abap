@@ -370,13 +370,23 @@ CLASS cl_express_icf_shim IMPLEMENTATION.
       name  = '~request_method'
       value = lv_str ).
 
+* names starting with "~" are reserved for the pseudo header fields of the ICF,
+* a client must not be able to set them
     WRITE '@KERNEL for (const h in INPUT.req.headers) {'.
+    WRITE '@KERNEL   if (h.startsWith("~")) continue;'.
     WRITE '@KERNEL   lv_name.set(h);'.
     WRITE '@KERNEL   lv_value.set(INPUT.req.headers[h]);'.
     ii_server->request->set_header_field(
       name  = lv_name
       value = lv_value ).
     WRITE '@KERNEL }'.
+
+* the peer of the connection, not X-Forwarded-For, which a client can send;
+* empty when the request has no socket, eg. in a service worker
+    WRITE '@KERNEL lv_value.set(INPUT.req.socket?.remoteAddress ?? "");'.
+    ii_server->request->set_header_field(
+      name  = '~remote_addr'
+      value = lv_value ).
 
     WRITE '@KERNEL lv_value.set(INPUT.req.url);'.
     ii_server->request->set_header_field(

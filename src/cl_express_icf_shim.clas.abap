@@ -66,6 +66,15 @@ CLASS cl_express_icf_shim DEFINITION PUBLIC.
       IMPORTING
         ii_server TYPE REF TO if_http_server
         res       TYPE any ##NEEDED.
+    CLASS-METHODS compress
+      IMPORTING
+        ii_server TYPE REF TO if_http_server
+        req       TYPE any ##NEEDED.
+    CLASS-METHODS is_compressible
+      IMPORTING
+        iv_content_type        TYPE string
+      RETURNING
+        VALUE(rv_compressible) TYPE abap_bool.
     CLASS-METHODS request
       IMPORTING
         ii_server TYPE REF TO if_http_server
@@ -158,6 +167,10 @@ CLASS cl_express_icf_shim IMPLEMENTATION.
       it_handlers = ls_service-handlers
       iv_path     = ls_service-script_name
       res         = res ).
+
+    compress(
+      ii_server = li_server
+      req       = req ).
 
     response(
       ii_server = li_server
@@ -349,6 +362,89 @@ CLASS cl_express_icf_shim IMPLEMENTATION.
     response(
       ii_server = ii_server
       res       = res ).
+  ENDMETHOD.
+
+  METHOD compress.
+* gzip the body when the handler called set_compression( ) and the client accepts it
+    CONSTANTS lc_in_all_cases TYPE i VALUE 1.
+    DATA lo_entity   TYPE REF TO cl_http_entity.
+    DATA li_response TYPE REF TO if_http_response.
+    DATA lv_vary     TYPE string.
+    DATA lv_etag     TYPE string.
+    DATA lv_accepted TYPE abap_bool.
+    DATA lv_data     TYPE xstring.
+    DATA lv_gzip     TYPE xstring.
+
+    li_response = ii_server->response.
+    lo_entity ?= li_response.
+    IF lo_entity->mv_compression <> lc_in_all_cases
+        AND ( lo_entity->mv_compression <> if_http_entity=>co_compress_based_on_mime_type
+        OR is_compressible( li_response->get_content_type( ) ) = abap_false ).
+      RETURN.
+    ENDIF.
+
+    lv_data = li_response->get_data( ).
+    IF lv_data IS INITIAL
+        OR li_response->get_header_field( 'content-encoding' ) IS NOT INITIAL
+        OR li_response->get_header_field( 'content-range' ) IS NOT INITIAL.
+      RETURN.
+    ENDIF.
+
+* also when the body is sent as it is, a cache must not give one variant to all clients
+    lv_vary = li_response->get_header_field( 'vary' ).
+    IF lv_vary IS INITIAL.
+      lv_vary = 'Accept-Encoding'.
+    ELSEIF lv_vary <> '*' AND to_lower( lv_vary ) NS 'accept-encoding'.
+      lv_vary = |{ lv_vary }, Accept-Encoding|.
+    ENDIF.
+    li_response->set_header_field(
+      name  = 'vary'
+      value = lv_vary ).
+
+* a request that is not from express, eg. in a service worker, has no acceptsEncodings
+    WRITE '@KERNEL lv_accepted.set(INPUT.req.acceptsEncodings?.("gzip", "identity") === "gzip" ? "X" : "");'.
+    IF lv_accepted = abap_false.
+      RETURN.
+    ENDIF.
+
+    WRITE '@KERNEL const zlib = await import("zlib");'.
+    WRITE '@KERNEL const zipped = await new Promise((resolve, reject) => {'.
+    WRITE '@KERNEL   zlib.gzip(Buffer.from(lv_data.get(), "hex"), (e, r) => e ? reject(e) : resolve(r));'.
+    WRITE '@KERNEL });'.
+    WRITE '@KERNEL lv_gzip.set(zipped.toString("hex").toUpperCase());'.
+    IF xstrlen( lv_gzip ) >= xstrlen( lv_data ).
+      RETURN.
+    ENDIF.
+
+    li_response->set_data( lv_gzip ).
+    li_response->set_header_field(
+      name  = 'content-encoding'
+      value = 'gzip' ).
+
+* a strong etag stands for the exact bytes, which are not those the handler set
+    lv_etag = li_response->get_header_field( 'etag' ).
+    IF lv_etag CP '"*'.
+      li_response->set_header_field(
+        name  = 'etag'
+        value = |W/{ lv_etag }| ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD is_compressible.
+* the types that are text, others are mostly compressed already;
+* without a type the response is sent as text/html
+    DATA lv_type TYPE string.
+    DATA lv_rest TYPE string ##NEEDED.
+
+    SPLIT iv_content_type AT ';' INTO lv_type lv_rest.
+    lv_type = to_lower( condense( lv_type ) ).
+    rv_compressible = boolc( lv_type IS INITIAL
+      OR lv_type CP 'text/*'
+      OR lv_type CP '*+json'
+      OR lv_type CP '*+xml'
+      OR lv_type = 'application/json'
+      OR lv_type = 'application/javascript'
+      OR lv_type = 'application/xml' ).
   ENDMETHOD.
 
   METHOD request.

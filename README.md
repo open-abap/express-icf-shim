@@ -42,6 +42,14 @@ The headers of the request are passed to the handler, together with the pseudo h
 - Names starting with `~` are reserved for the ICF: headers in `req.headers` with such a name are skipped, so neither a client nor express middleware can set them.
 - `~remote_addr` is the address of the peer, `req.socket.remoteAddress`, and empty when `req` has no `socket`. Behind a reverse proxy it is the address of the proxy, `X-Forwarded-For` is not used.
 
+## Compression
+
+A handler that calls `server->response->set_compression( )`, or `server->set_compression( )`, gets its response compressed with gzip, if the client accepts it in `Accept-Encoding`.
+
+- By default only text is compressed: `text/*`, JSON, JavaScript and XML, including `image/svg+xml`. With `options = 1` every content type is, with `options = 0` none.
+- The shim sets `Content-Encoding` and `Vary`, and makes a strong `ETag` weak, `W/"..."`.
+- The body is sent as it is when it does not get smaller, when the handler set `Content-Encoding` or `Content-Range`, or when `req` has no `acceptsEncodings`, for example in a service worker.
+
 ## ICF service tree
 
 `CL_ICF_TREE` keeps the ICF service tree in the database tables `ICFSERVICE` (the nodes), `ICFSERVLOC` (activation), `ICFHANDLER` (the handler classes of a node) and `ICFDOCU` (descriptions), so it needs a database connection, see `test/setup.mjs`.
